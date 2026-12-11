@@ -1,0 +1,11 @@
+math: dollars
+title: project-name
+site-url: https://fercrcode.github.io/uvnb
+description: A brief description of your project
+open-graph: true
+twitter-card: true
+toc: true
+tools:
+- icon: github
+  href: https://github.com/fercrcode/uvnb
+  label: GitHub

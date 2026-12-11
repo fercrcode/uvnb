@@ -1,80 +1,68 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "project-name"
-version = "0.0.1"
+dynamic = ["version"]  # read from project_name/__init__.py (bump with `uv run nbdev-bump-version`)
 description = "A brief description of your project"
 readme = "README.md"
-license = {text = "Apache 2.0"}
-requires-python = ">=3.10"
-authors = [
-    {name = "Author Name", email = "author@example.com"}
-]
-keywords = ["keyword1", "keyword2"]
+requires-python = ">=3.11"  # nbdev 3 itself requires >=3.11
+license = "Apache-2.0"
+authors = [{name = "Your Name", email = "you@example.com"}]
+keywords = ["nbdev"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
-    "Natural Language :: English",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3 :: Only",
+]
+dependencies = [
+    # Runtime dependencies of your package: `uv add <pkg>`
 ]
 
-dependencies = [
-    # Add your project dependencies here
-]
+[project.urls]
+# nbdev derives git_url, user/repo and the docs host from these two entries.
+Repository = "https://github.com/fercrcode/uvnb"
+Documentation = "https://fercrcode.github.io/uvnb/"
+
+[project.entry-points.nbdev]
+# Lets nbdev (and other nbdev projects) resolve doc links to this package's symbols.
+project_name = "project_name._modidx:d"
+
+[tool.setuptools.dynamic]
+version = {attr = "project_name.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["project_name"]
 
 [dependency-groups]
+# Installed by default with `uv sync`. Add more with `uv add --dev <pkg>`.
 dev = [
-    "ipykernel",
-    "nbdev",
-    "pytest",
-    "pytest-cov",
-    "pre-commit",
-    "black",
-    "ruff",
+    "nbdev[exec]>=3.3.38",
+    "ipykernel>=6",
+    "coverage>=7",
+    "pre-commit>=4",
+    "ruff>=0.15",
 ]
 
 [tool.nbdev]
-# nbdev configuration
-lib_path = "project_name"
-nbs_path = "nbs"
-doc_path = "docs"
-recursive = true
-tst_flags = "notest"
-clean_flag_re = "all_flag"
-put_script = []
-cfg_name = "nbdev.yml"
-black_formatting = true
-doc_host = "https://example.com"
-doc_baseurl = "/"
-git_url = "https://github.com/example/repo"
-git_branch = "main"
-allowed_metadata_keys = ""
-allowed_cli_metadata_keys = ""
-
-[tool.black]
-line-length = 100
-target-version = ['py310', 'py311', 'py312']
+# nbdev 3 reads its settings here; project metadata comes from [project] above.
+# Defaults: nbs_path = "nbs", doc_path = "_docs", recursive = true, tst_flags = "notest",
+# readme_nb = "index.ipynb". Only add keys you need to change.
 
 [tool.ruff]
-line-length = 100
-target-version = "py310"
+line-length = 120
+extend-include = ["*.ipynb"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "W"]
-ignore = ["E501"]  # Line too long (handled by black)
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--cov=project_name --cov-report=html --cov-report=term"
+# nbdev idioms: star imports (`from nbdev.showdoc import *`), one-line statements
+# (`import nbdev; nbdev.nbdev_export()`) and redefinitions across notebook cells.
+ignore = ["E402", "E701", "E702", "E731", "F403", "F405", "F811"]
 
 [tool.coverage.run]
+source = ["project_name"]
 branch = true
-omit = [
-    "*/tests/*",
-]
+omit = ["*/_modidx.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
