@@ -47,9 +47,11 @@ Use the kernel from `.venv` in Jupyter or VS Code. nbdev must run in the same en
 - **Never edit the generated files.** `<package>/*.py` and `_modidx.py` come from the notebooks and
   `README.md` comes from `nbs/index.ipynb`. Edit the notebook and re-export. The pre-commit hook and CI fail
   if they are out of sync.
-- **Docs and README show saved outputs.** Neither `nbdev-docs` nor `nbdev-readme` executes notebooks.
-  Run a notebook in Jupyter before committing if you want its outputs to appear. `nbdev-clean` keeps outputs
-  and strips only noisy metadata.
+- **Docs and README mostly show saved outputs.** Run a notebook in Jupyter before committing if you want its
+  outputs to appear. `nbdev-clean` keeps outputs and strips only noisy metadata. One exception: in notebooks that
+  call `show_doc`, `nbdev-docs` re-runs exported cells, `show_doc` cells and **every cell containing an import**.
+  So keep imports in their own cell(s) at the top. A cell that both imports and uses variables from earlier cells
+  breaks the docs build with a `NameError`.
 - **nbdev 3 conventions.** All settings live in `pyproject.toml`; there is no `settings.ini`. nbdev reads
   name, description, authors and `[project.urls]` from `[project]`. `[tool.nbdev]` only holds overrides of
   nbdev's defaults. CLI commands and flags use hyphens (`nbdev-export`, `--n-workers`). The version lives in
@@ -58,6 +60,11 @@ Use the kernel from `.venv` in Jupyter or VS Code. nbdev must run in the same en
 - **Docs engine.** `nbs/octavo.yml` selects [Octavo](https://github.com/AnswerDotAI/octavo), nbdev's current
   default. It is pure Python, so it needs no Quarto install. To use Quarto instead, delete `octavo.yml`: nbdev
   then generates `nbs/_quarto.yml`/`nbdev.yml` and needs `uv run nbdev-install-quarto`.
+- **Version: one source of truth.** `__version__` in `<package>/__init__.py` is the only place the version is
+  written. `pyproject.toml` reads it from there (`dynamic = ["version"]`), and `[tool.uv] cache-keys` makes `uv sync`
+  rebuild the installed metadata when it changes. A hidden test in `nbs/index.ipynb` fails if the installed version
+  ever disagrees. Bump with `uv run nbdev-bump-version`. `uv version --bump` doesn't apply: it only handles a
+  static version in `pyproject.toml`, and nbdev's tools expect `__version__`.
 - **Coverage** (`coverage run -m nbdev.test --n-workers 0`) only counts package code that the notebooks
   call through imports such as `from my_pkg.core import *`. Functions defined and tested inside the notebook
   itself do not register, so treat the number as a rough indicator.

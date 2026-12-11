@@ -44,6 +44,10 @@ dev = [
     "ruff>=0.15",
 ]
 
+[tool.uv]
+# Rebuild the package metadata when the version in __init__.py changes (it is the single source of truth).
+cache-keys = [{ file = "pyproject.toml" }, { file = "project_name/__init__.py" }]
+
 [tool.nbdev]
 # nbdev 3 reads its settings here; project metadata comes from [project] above.
 # Defaults: nbs_path = "nbs", doc_path = "_docs", recursive = true, tst_flags = "notest",
