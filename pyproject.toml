@@ -54,6 +54,8 @@ line-length = 120
 extend-include = ["*.ipynb"]
 
 [tool.ruff.lint]
+# Errors only (pyflakes + pycodestyle errors), pinned because ruff's default set changes across versions.
+select = ["E4", "E7", "E9", "F"]
 # nbdev idioms: star imports (`from nbdev.showdoc import *`), one-line statements
 # (`import nbdev; nbdev.nbdev_export()`) and redefinitions across notebook cells.
 ignore = ["E402", "E701", "E702", "E731", "F403", "F405", "F811"]
