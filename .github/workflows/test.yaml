@@ -1,15 +1,20 @@
 name: CI
+# Runs on pushes to every branch and on pull requests (which test the merge with the base branch).
+# The Release workflow also calls it, so nothing is published unless these jobs pass.
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
+  # When Release calls this workflow, github.workflow is "Release", so the group differs from the one of the CI run
+  # for the same push, and neither cancels the other. (Release itself uses a fixed group name for that reason.)
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -32,22 +37,62 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     env:
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      # This run's coverage goes to the job summary, and Release uploads it to Codecov.
+      COVERAGE_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
+      # If notebooks download data (e.g. with pooch), cache it so CI doesn't fetch it on every run:
+      # - uses: actions/cache@v6
+      #   with:
+      #     path: ~/.cache/<your-project>  # pooch.os_cache("<your-project>")
+      #     key: data-${{ hashFiles('<your_package>/data.py') }}
       # --n-workers 0 runs notebooks in-process so coverage can see the package code they call.
       - run: uv run coverage run -m nbdev.test --n-workers 0
-      - run: uv run coverage report
-      - name: Upload coverage to Codecov (only if a CODECOV_TOKEN secret is set)
-        if: env.CODECOV_TOKEN != '' && matrix.python-version == '3.12'
+      - name: Coverage summary
+        if: matrix.python-version == env.COVERAGE_PYTHON
+        run: |
+          echo "### Coverage (Python $COVERAGE_PYTHON)" >> "$GITHUB_STEP_SUMMARY"
+          uv run coverage report --format=markdown --no-skip-covered --fail-under=0 >> "$GITHUB_STEP_SUMMARY"
+      - name: Coverage check (fail_under in pyproject.toml)
+        run: uv run coverage report
+      - name: Save coverage.xml for Release
+        if: matrix.python-version == env.COVERAGE_PYTHON
         run: uv run coverage xml
-      - if: env.CODECOV_TOKEN != '' && matrix.python-version == '3.12'
-        uses: codecov/codecov-action@v7
+      - if: matrix.python-version == env.COVERAGE_PYTHON
+        uses: actions/upload-artifact@v7
         with:
-          files: coverage.xml
-          token: ${{ env.CODECOV_TOKEN }}
-          fail_ci_if_error: false
+          name: coverage-xml
+          path: coverage.xml
+          retention-days: 7
+
+  release-preview:
+    # Says on the pull request whether merging it will publish a new version.
+    name: Release preview
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        uses: ./.github/actions/package-version
+      - env:
+          NAME: ${{ steps.version.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          RELEASED: ${{ steps.version.outputs.released }}
+          ENABLED: ${{ vars.PYPI_RELEASES }}
+        run: |
+          if [ "$RELEASED" = true ]; then
+            message="$TAG is already released, so merging publishes nothing. To release, bump the version with \`uv run nbdev-bump-version\`."
+            echo "::notice title=No release::$message"
+          elif [ "$ENABLED" != true ]; then
+            message="$TAG is new, but releases are off (repository variable PYPI_RELEASES is not 'true'), so merging publishes nothing."
+            echo "::notice title=Releases off::$message"
+          else
+            message="Merging publishes $NAME $VERSION to PyPI and tags $TAG, once tests pass on main."
+            echo "::notice title=Release $TAG::$message"
+          fi
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"

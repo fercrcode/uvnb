@@ -12,8 +12,14 @@ license = "Apache-2.0"
 authors = [{name = "Your Name", email = "you@example.com"}]
 keywords = ["nbdev"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    # Keep in step with the CI test matrix (.github/workflows/test.yaml); PyPI's "Python versions" badge reads these.
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
     # Runtime dependencies of your package: `uv add <pkg>`
@@ -23,6 +29,8 @@ dependencies = [
 # nbdev derives git_url, user/repo and the docs host from these two entries.
 Repository = "https://github.com/fercrcode/uvnb"
 Documentation = "https://fercrcode.github.io/uvnb/"
+Changelog = "https://github.com/fercrcode/uvnb/releases"  # filled by the Release workflow's GitHub Releases
+Issues = "https://github.com/fercrcode/uvnb/issues"
 
 [project.entry-points.nbdev]
 # Lets nbdev (and other nbdev projects) resolve doc links to this package's symbols.
@@ -70,5 +78,8 @@ branch = true
 omit = ["*/_modidx.py"]
 
 [tool.coverage.report]
+# Uncomment to make CI fail below this percentage. Only package code called through imports counts:
+# see "Coverage" in TEMPLATE.md before choosing a value.
+# fail_under = 90
 show_missing = true
 skip_covered = true
