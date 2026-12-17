@@ -155,6 +155,10 @@ the CI checks *Notebooks clean & exported, lint* and *Tests (Python ...)* to pas
   checks notebooks for errors (e.g. undefined names) but does not reformat code; nbdev's own style is kept.
 - **Python versions.** The CI matrix in `test.yaml` and the `Programming Language :: Python :: 3.x` classifiers
   in `pyproject.toml` list the same versions. Change them together, along with `requires-python`.
+- **Keeping dependencies current.** Dependabot opens one pull request a month that updates the GitHub Actions
+  used by the workflows, and CI tests it like any other. It leaves Python dependencies alone: refresh them with
+  `uv lock --upgrade` (then `uv sync` and run the tests), for example before a release. Dependabot alerts and
+  security updates are separate repository settings, under **Settings → Advanced Security**.
 - **Notebooks that download data** (e.g. with `pooch`) can cache it in CI: see the commented-out
   `actions/cache` step in `test.yaml`.
 - **Optional:** `uv run nbdev-install-hooks` adds a git merge driver that resolves most notebook merge
@@ -178,6 +182,7 @@ nbs/octavo.yml            docs site config (title, URL, nav)
   deploy.yaml             build docs with uv and deploy to GitHub Pages
 .github/actions/
   package-version/        reads __version__ (via pyproject.toml) and whether v<version> is already tagged
+.github/dependabot.yml    monthly grouped pull request updating the GitHub Actions used by the workflows
 tools/init_project.py     one-off initialiser (delete after use)
 ```
 
