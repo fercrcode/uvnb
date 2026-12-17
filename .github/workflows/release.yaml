@@ -109,7 +109,9 @@ jobs:
           path: dist/
 
   publish:
-    name: Publish to ${{ inputs.testpypi && 'TestPyPI' || 'PyPI' }}
+    # A plain name: GitHub shows expressions in job names unevaluated when the job is skipped.
+    # The environment (pypi or testpypi) shows where it published.
+    name: Publish
     needs: [version, build]
     runs-on: ubuntu-latest
     environment:
