@@ -104,6 +104,7 @@ Done. Next:
   uv run pre-commit install         # clean + export notebooks on every commit
   edit nbs/index.ipynb              # becomes README.md and the docs landing page
   GitHub: Settings -> Pages -> Source: "GitHub Actions"   (for the docs workflow)
+  To publish to PyPI later: TEMPLATE.md -> "Releasing to PyPI" (releases stay off until you opt in)
 Then commit. See TEMPLATE.md for the day-to-day workflow; `tools/` can be deleted.""")
 
 
