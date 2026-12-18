@@ -51,7 +51,7 @@ Work on feature branches and merge them into `main` through pull requests. `main
 
 | Event | What runs |
 |---|---|
-| Push to any branch | **CI** (`test.yaml`): pre-commit checks, notebook tests on Python 3.11 to 3.14, a coverage table in the run summary and, if you set `fail_under`, a coverage check. Nothing is uploaded. |
+| Push to any branch | **CI** (`test.yaml`): pre-commit checks, notebook tests on Python 3.11 to 3.14, a coverage table in the run summary and, if you set `fail_under`, a coverage check. A **Package** check builds the sdist and wheel, installs the wheel in a clean environment, imports all its modules, checks the version and runs `twine check`. Nothing is published. |
 | Pull request | CI again, on the merge with the base branch. Into `main`, a **Release preview** check also says whether merging will publish a new version. |
 | Push to `main` | **Docs** (`deploy.yaml`) rebuild and redeploy. **Release** (`release.yaml`) checks the version: see below. |
 
@@ -62,10 +62,12 @@ Once releases are switched on (see *One-time setup* below), a version is release
 
 1. On your feature branch, bump the version: `uv run nbdev-bump-version` (`--part 1` for a minor release,
    `--part 0` for a major one), then `uv sync` and commit `<package>/__init__.py`.
-2. Open a pull request. Its **Release preview** check says "Merging publishes ... and tags v...".
-3. Merge. The Release workflow runs the whole CI again, builds the sdist and wheel, installs the wheel in a clean
-   environment to check that it imports with the right version, runs `twine check`, publishes to PyPI, creates the
-   tag `v<version>` and a GitHub Release with generated notes and the built files, and uploads coverage to Codecov.
+2. Open a pull request. Its **Release preview** check says "Merging publishes ... and tags v...", and its
+   **Package** check shows that the package builds and installs.
+3. Merge. The Release workflow runs the whole CI again, including the Package check, and publishes the very files
+   that check built and tested: once you approve the `pypi` deployment (if you are its required reviewer), it
+   uploads them to PyPI, creates the tag `v<version>` and a GitHub Release with generated notes and the built files,
+   and uploads coverage to Codecov.
 
 A merge without a version bump runs CI and redeploys the docs, but publishes nothing. Nothing is published unless
 every CI job passes.
@@ -74,22 +76,25 @@ every CI job passes.
 accepts the workflow's GitHub identity, so no API token is stored anywhere.
 
 1. On [pypi.org](https://pypi.org/manage/account/publishing/), add a *pending* trusted publisher: your GitHub
-   owner and repository, workflow `release.yaml`, environment `pypi`. Do the same on
-   [test.pypi.org](https://test.pypi.org/manage/account/publishing/) with environment `testpypi`. A pending
-   publisher reserves nothing until the first upload, so check that the name is free on PyPI first.
-2. On GitHub, go to **Settings → Environments** and create `pypi` and `testpypi`. If your plan allows it, add
-   yourself as a required reviewer of `pypi`: every release then waits for your approval.
+   owner and repository, workflow `release.yaml`, environment `pypi`. A pending publisher reserves nothing until
+   the first upload, so check that the name is free on PyPI first.
+2. On GitHub, go to **Settings → Environments** and create `pypi`. Under *Deployment branches and tags*, allow
+   `main` only. If your plan allows it, add yourself as a required reviewer and leave *Prevent self-review* off:
+   every release then waits for your approval, in the Release run (**Review deployments**).
 3. Optional: sign in to [codecov.io](https://codecov.io) and enable the repository. Uploads use OIDC, so no
    `CODECOV_TOKEN` is needed. Coverage is uploaded only on releases, so the badge shows the released version.
 4. Switch releases on. On GitHub, go to **Settings → Secrets and variables → Actions → Variables** and add the
-   repository variable `PYPI_RELEASES` with the value `true`. The next push to `main` with an untagged version
-   releases it, so first check `__version__`: a new project starts at `0.0.1`. Delete the variable, or set it to
-   anything else, to switch releases off again.
+   *repository* variable `PYPI_RELEASES` with the value `true` (not an environment variable, which the jobs that
+   read it cannot see, and not a secret). Delete the variable, or set it to anything else, to switch releases off.
+   The next push to `main` with an untagged version releases it, whatever that push contains, and a new project
+   starts at `0.0.1`. To release another version first, push the branch with the version bump, then set the
+   variable, then open the pull request: its Release preview reads the variable when it runs (re-run it if you set
+   the variable later).
 
-**Rehearse on TestPyPI.** Once `release.yaml` is on `main`, run it by hand from any branch: **Actions → Release →
-Run workflow**, with *TestPyPI* ticked. It runs CI, builds and publishes to TestPyPI only: no tag, GitHub Release
-or Codecov upload. Install the result with
-`pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ <name>`.
+**Before the first release.** There is no rehearsal on TestPyPI. Instead, the Package check runs on every push
+and pull request, and Release publishes exactly the files it built and tested. The one thing it cannot check is
+the trusted publisher: if that is misconfigured, PyPI refuses the first upload before anything is published. Fix
+the publisher on pypi.org and re-run the failed jobs.
 
 **Things to know about releases:**
 
@@ -97,11 +102,17 @@ or Codecov upload. Install the result with
   that isn't on PyPI, merges will not publish it.
 - **Each version can be uploaded only once.** PyPI never accepts the same version twice, even after a deletion.
   Fixes go out as a new version.
-- **Failed releases can be re-run.** If a release fails after publishing (say, while creating the tag), re-run
-  the workflow: the upload step skips files already on PyPI and the remaining steps complete.
-- **Real releases come from `main` only.** A manual run from another branch without *TestPyPI* ticked fails.
+- **Failed releases can be re-run.** Re-run the failed jobs, or run the workflow by hand on `main` (**Actions →
+  Release → Run workflow**). If publishing had succeeded, the upload step skips the files already on PyPI and the
+  remaining steps complete.
+- **Releases come from `main` only.** A manual run from another branch fails, and the `pypi` environment accepts
+  deployments from `main` only.
 - **The Release preview tells you what will happen.** It reports whether the version is already released,
-  new but with releases off, or about to be published.
+  new but with releases off, or about to be published. It reads `PYPI_RELEASES` when it runs, so re-run it after
+  changing the variable.
+- **README links work on PyPI.** PyPI shows `README.md` as the project page but cannot resolve relative links, such
+  as the images that `nbdev-readme` saves in `index_files/`. The Package check rewrites them, in the packaged copy
+  only, to GitHub URLs pinned to the commit, and fails if one points at a file that is not in the repository.
 - **The template itself never publishes.** Release skips any package still named `project_name`.
 
 **After the first release**, switch the installation instructions in `nbs/index.ipynb` to `pip install <name>`
@@ -115,10 +126,40 @@ and add badges under the title (replace `<owner>/<repo>` and `<name>`), then run
 ```
 
 For a private repository, Codecov's badge URL needs the token shown in the repository's Codecov settings.
-Publishing to PyPI makes your source public (the sdist contains it), whatever the repository's visibility.
+Publishing to PyPI makes your source public (the sdist contains it), whatever the repository's visibility. Badges
+checked before the first release may show "not found" for a few hours afterwards, until shields.io's cache expires.
 
-**Recommended GitHub settings:** under **Settings → Rules**, protect `main`. Require pull requests, and require
-the CI checks *Notebooks clean & exported, lint* and *Tests (Python ...)* to pass before merging.
+**Recommended GitHub settings** (uvnb uses these itself):
+
+- **Protect `main` with a ruleset** (**Settings → Rules → Rulesets**). Require pull requests, block force pushes
+  and deletion, and require the checks *Notebooks clean & exported, lint*, *Package* and *Tests (Python 3.11)* to
+  *Tests (Python 3.14)*, one per version. A ruleset binds admins too, unless the Repository admin role is on its
+  bypass list ("Always"), which lets you push small changes straight to `main`. GitHub offers only checks that have
+  reported recently, so add them after CI has run once, and update them when the Python versions change, or pull
+  requests wait for checks that never run. Once CI has run, this creates the ruleset (replace `<owner>/<repo>`):
+
+  ```sh
+  gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'EOF'
+  {"name": "Protect main", "target": "branch", "enforcement": "active",
+   "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+   "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+   "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+     {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false,
+       "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}},
+     {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+       "required_status_checks": [
+         {"context": "Notebooks clean & exported, lint", "integration_id": 15368},
+         {"context": "Package", "integration_id": 15368},
+         {"context": "Tests (Python 3.11)", "integration_id": 15368},
+         {"context": "Tests (Python 3.12)", "integration_id": 15368},
+         {"context": "Tests (Python 3.13)", "integration_id": 15368},
+         {"context": "Tests (Python 3.14)", "integration_id": 15368}]}}]}
+  EOF
+  ```
+
+  (`integration_id` 15368 is GitHub Actions, so only Actions can report these checks.)
+- **Automatically delete head branches** (**Settings → General → Pull Requests**), so merged branches disappear from
+  GitHub. Locally, `git fetch --prune` and `git branch -d <branch>` tidy up after a merge.
 
 ## Things worth knowing
 
@@ -130,6 +171,11 @@ the CI checks *Notebooks clean & exported, lint* and *Tests (Python ...)* to pas
   call `show_doc`, `nbdev-docs` re-runs exported cells, `show_doc` cells and **every cell containing an import**.
   So keep imports in their own cell(s) at the top. A cell that both imports and uses variables from earlier cells
   breaks the docs build with a `NameError`.
+- **Saved outputs are published** in the docs and README, so keep local details out of them: show paths relative to
+  the notebook rather than absolute ones (a download cache in your home directory, say), and never save outputs
+  that show credentials or private data.
+- **`nbdev-readme` keeps old images.** It saves README figures in `index_files/` under a new name whenever they
+  change, and never deletes the old ones: delete those that `README.md` no longer links to.
 - **nbdev 3 conventions.** All settings live in `pyproject.toml`; there is no `settings.ini`. nbdev reads
   name, description, authors and `[project.urls]` from `[project]`. `[tool.nbdev]` only holds overrides of
   nbdev's defaults. CLI commands and flags use hyphens (`nbdev-export`, `--n-workers`). The version lives in
@@ -159,8 +205,10 @@ the CI checks *Notebooks clean & exported, lint* and *Tests (Python ...)* to pas
   used by the workflows, and CI tests it like any other. It leaves Python dependencies alone: refresh them with
   `uv lock --upgrade` (then `uv sync` and run the tests), for example before a release. Dependabot alerts and
   security updates are separate repository settings, under **Settings → Advanced Security**.
-- **Notebooks that download data** (e.g. with `pooch`) can cache it in CI: see the commented-out
-  `actions/cache` step in `test.yaml`.
+- **Notebooks that download data** (e.g. with `pooch`) can cache it in CI: uncomment the `data` job, `needs: data`
+  and the cache step in `test.yaml`. The data is then downloaded once per cache miss rather than once per test job
+  (GitHub deletes caches unused for 7 days). If the data's host is slow, attach a copy to a GitHub Release of the
+  repository, under a tag that does not start with `v` (such as `sample-data`), and download from there first.
 - **Optional:** `uv run nbdev-install-hooks` adds a git merge driver that resolves most notebook merge
   conflicts, and a Jupyter hook that cleans notebooks on save.
 
@@ -176,9 +224,9 @@ nbs/octavo.yml            docs site config (title, URL, nav)
 .pre-commit-config.yaml   nbdev-clean, nbdev-export, ruff, basic file checks
 .github/workflows/
   test.yaml               CI on every branch and PR: pre-commit checks, notebook tests on Python 3.11 to 3.14,
-                          coverage summary (+ release preview on PRs into main)
-  release.yaml            on main, if PYPI_RELEASES is true and __version__ is untagged: CI + build + smoke
-                          test + PyPI + tag + GitHub Release + Codecov; manual runs can rehearse on TestPyPI
+                          coverage summary, package build and checks (+ release preview on PRs into main)
+  release.yaml            on main, if PYPI_RELEASES is true and __version__ is untagged: CI (incl. package build)
+                          + PyPI (the files CI built) + tag + GitHub Release + Codecov
   deploy.yaml             build docs with uv and deploy to GitHub Pages
 .github/actions/
   package-version/        reads __version__ (via pyproject.toml) and whether v<version> is already tagged
