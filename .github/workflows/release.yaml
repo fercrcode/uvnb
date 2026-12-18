@@ -1,29 +1,26 @@
 name: Release
 # Publishes to PyPI when main holds a version that has no v<version> tag yet. To release: in a feature branch, bump
 # the version with `uv run nbdev-bump-version` (`--part 1` for minor, `--part 0` for major), open a pull request
-# (its "Release preview" check says whether merging will release), and merge. This workflow then runs the full CI,
-# builds, smoke-tests the wheel, publishes, tags v<version>, creates a GitHub Release and uploads coverage to Codecov.
+# (its "Release preview" check says whether merging will release, and its "Package" check builds and checks the
+# package), and merge. This workflow then runs the full CI, which builds and checks the package again, publishes
+# those files, tags v<version>, creates a GitHub Release and uploads coverage to Codecov.
 # A merge without a version bump publishes nothing.
 #
 # One-time setup:
 # 1. pypi.org -> Your account -> Publishing -> add a (pending) trusted publisher: this repository's owner and name,
-#    workflow "release.yaml", environment "pypi". Do the same on test.pypi.org with environment "testpypi".
-# 2. GitHub -> Settings -> Environments: create "pypi" and "testpypi". Optionally add yourself as a required
-#    reviewer of "pypi" (where your plan allows it) so each release waits for your approval.
+#    workflow "release.yaml", environment "pypi".
+# 2. GitHub -> Settings -> Environments: create "pypi". Optionally add yourself as a required reviewer (where your
+#    plan allows it) so each release waits for your approval.
 # 3. Optional: enable the repository on codecov.io. Uploads use OIDC, so no token is needed.
 # 4. GitHub -> Settings -> Secrets and variables -> Actions -> Variables: add PYPI_RELEASES = true. Until then, real
-#    releases are off: this workflow only reports what it would release (TestPyPI rehearsals work regardless).
-# To rehearse, run this workflow by hand (Actions -> Release -> Run workflow) from any branch with "TestPyPI" ticked.
+#    releases are off: this workflow only reports what it would release.
+# If a release fails (say, the trusted publisher was misconfigured), fix the cause and re-run the failed jobs, or run
+# this workflow by hand on main (Actions -> Release -> Run workflow).
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      testpypi:
-        description: Publish to TestPyPI only (no tag, GitHub Release or Codecov upload)
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -38,7 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       name: ${{ steps.version.outputs.name }}
-      module: ${{ steps.version.outputs.module }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       publish: ${{ steps.decide.outputs.publish }}
@@ -48,7 +44,6 @@ jobs:
         uses: ./.github/actions/package-version
       - id: decide
         env:
-          TESTPYPI: ${{ inputs.testpypi }}
           RELEASED: ${{ steps.version.outputs.released }}
           TAG: ${{ steps.version.outputs.tag }}
           MODULE: ${{ steps.version.outputs.module }}
@@ -58,11 +53,8 @@ jobs:
             # The uvnb template itself (or a copy not yet initialised with tools/init_project.py) is never published.
             echo "::notice title=Template::Package is still named project_name: nothing to publish"
             echo "publish=false" >> "$GITHUB_OUTPUT"
-          elif [ "$TESTPYPI" = true ]; then
-            echo "Rehearsal: publishing $TAG to TestPyPI" >> "$GITHUB_STEP_SUMMARY"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
           elif [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::Real releases are made from main only; tick TestPyPI to rehearse from $GITHUB_REF_NAME"
+            echo "::error::Releases are made from main only, not from $GITHUB_REF_NAME"
             exit 1
           elif [ "$RELEASED" = true ]; then
             echo "$TAG is already released: nothing to publish" >> "$GITHUB_STEP_SUMMARY"
@@ -76,47 +68,18 @@ jobs:
           fi
 
   test:
+    # The full CI, including the "Package" job that builds and checks the files published below (artifact "dist").
     needs: version
     if: needs.version.outputs.publish == 'true'
     uses: ./.github/workflows/test.yaml
 
-  build:
-    name: Build and smoke-test
+  publish:
+    name: Publish to PyPI
     needs: [version, test]
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv build
-      - name: Install the wheel in a clean environment and check its version
-        env:
-          NAME: ${{ needs.version.outputs.name }}
-          MODULE: ${{ needs.version.outputs.module }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          uv run --isolated --no-project --with dist/*.whl python - <<'EOF'
-          import importlib, importlib.metadata, os
-          module = importlib.import_module(os.environ["MODULE"])
-          installed = importlib.metadata.version(os.environ["NAME"])
-          assert module.__version__ == installed == os.environ["VERSION"], (module.__version__, installed)
-          print(f"{os.environ['NAME']} {installed} imports from {module.__file__}")
-          EOF
-      - name: Check the metadata renders on PyPI
-        run: uvx twine check --strict dist/*
-      - uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: dist/
-
-  publish:
-    # A plain name: GitHub shows expressions in job names unevaluated when the job is skipped.
-    # The environment (pypi or testpypi) shows where it published.
-    name: Publish
-    needs: [version, build]
-    runs-on: ubuntu-latest
     environment:
-      name: ${{ inputs.testpypi && 'testpypi' || 'pypi' }}
-      url: ${{ inputs.testpypi && 'https://test.pypi.org' || 'https://pypi.org' }}/project/${{ needs.version.outputs.name }}/${{ needs.version.outputs.version }}/
+      name: pypi
+      url: https://pypi.org/project/${{ needs.version.outputs.name }}/${{ needs.version.outputs.version }}/
     permissions:
       id-token: write # trusted publishing: PyPI accepts this workflow's OIDC token, so no API token is stored
     steps:
@@ -126,14 +89,12 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          repository-url: ${{ inputs.testpypi && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
           # Lets a re-run finish the release (tag, GitHub Release) if publishing succeeded but a later job failed.
           skip-existing: true
 
   github-release:
     name: Tag and GitHub Release
     needs: [version, publish]
-    if: ${{ !inputs.testpypi }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -153,7 +114,6 @@ jobs:
     # Only releases are uploaded, so the coverage badge shows the latest released version.
     name: Upload coverage to Codecov
     needs: [version, test, publish]
-    if: ${{ !inputs.testpypi }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

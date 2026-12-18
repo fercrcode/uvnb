@@ -29,8 +29,31 @@ jobs:
       - run: uv sync --locked
       - run: uv run pre-commit run --all-files --show-diff-on-failure
 
+  # If notebooks download data (e.g. with pooch), uncomment this job, `needs: data` and the cache step in the test
+  # job. It downloads the data once per cache miss, and the test jobs, one per Python version, only restore it, so
+  # a cold cache means one download rather than one per job. If the data's host is slow, attach a copy to a GitHub
+  # Release of this repository (e.g. tag `sample-data`, not `v*`) and download from there first.
+  # data:
+  #   name: Data
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - uses: astral-sh/setup-uv@v10.4.2
+  #     - id: cache
+  #       uses: actions/cache@v6
+  #       with:
+  #         path: ~/.cache/<your-project>  # pooch.os_cache("<your-project>")
+  #         key: data-${{ hashFiles('<your_package>/data.py') }}
+  #         # After data.py changes, start from the previous cache: pooch checks each file's hash and fetches only
+  #         # what is missing. (A branch can restore caches saved on itself or on main, not on other branches.)
+  #         restore-keys: data-
+  #     - name: Download missing data
+  #       if: steps.cache.outputs.cache-hit != 'true'
+  #       run: uv run --locked python -c "import <your_package>.data"  # call whatever downloads it
+
   test:
     name: Tests (Python ${{ matrix.python-version }})
+    # needs: data
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -45,11 +68,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
-      # If notebooks download data (e.g. with pooch), cache it so CI doesn't fetch it on every run:
-      # - uses: actions/cache@v6
+      # If notebooks download data, uncomment this step, the `data` job above and `needs: data`:
+      # - uses: actions/cache/restore@v6
       #   with:
       #     path: ~/.cache/<your-project>  # pooch.os_cache("<your-project>")
       #     key: data-${{ hashFiles('<your_package>/data.py') }}
+      #     restore-keys: data-
       # --n-workers 0 runs notebooks in-process so coverage can see the package code they call.
       - run: uv run coverage run -m nbdev.test --n-workers 0
       - name: Coverage summary
@@ -67,6 +91,76 @@ jobs:
         with:
           name: coverage-xml
           path: coverage.xml
+          retention-days: 7
+
+  package:
+    # Builds the sdist and wheel and checks them. Release publishes the files built here, in its own call of this
+    # workflow, so what is checked is exactly what goes to PyPI.
+    name: Package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        uses: ./.github/actions/package-version
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Point the README's relative links at this commit
+        # PyPI shows README.md as the project page but cannot resolve relative paths, such as the images that
+        # nbdev-readme saves in index_files/. Only the copy that goes into the package changes, not the repository.
+        run: |
+          python3 - <<'EOF'
+          import os, pathlib, re
+
+          readme = pathlib.Path("README.md")
+          repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+
+          def absolute(match):
+              bang, text, target = match.groups()
+              if re.match(r"[a-z][a-z0-9+.-]*:|#|/", target, re.IGNORECASE):  # URLs, anchors, site paths
+                  return match.group(0)
+              if not pathlib.Path(target.split("#")[0]).exists():
+                  raise SystemExit(f"README.md links to {target}, which is not in the repository")
+              base = f"https://raw.githubusercontent.com/{repo}/{sha}" if bang else f"https://github.com/{repo}/blob/{sha}"
+              print(f"{target} -> {base}/{target}")
+              return f"{bang}[{text}]({base}/{target})"
+
+          readme.write_text(re.sub(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)", absolute, readme.read_text()))
+          EOF
+      - run: uv build
+      - name: Install the wheel in a clean environment, import all its modules and check its version
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          MODULE: ${{ steps.version.outputs.module }}
+          VERSION: ${{ steps.version.outputs.version }}
+        # -P: don't put the working directory on sys.path, or the package would be imported from the source tree.
+        run: |
+          uv run --isolated --no-project --with dist/*.whl python -P - <<'EOF'
+          import importlib, importlib.metadata, os, pathlib
+
+          name, package = os.environ["NAME"], os.environ["MODULE"]
+          module = importlib.import_module(package)
+          path = pathlib.Path(module.__file__).resolve()
+          assert not path.is_relative_to(pathlib.Path.cwd()), f"{package} was imported from the source tree: {path}"
+          installed = importlib.metadata.version(name)
+          assert module.__version__ == installed == os.environ["VERSION"], (module.__version__, installed)
+          modules = sorted(
+              ".".join(file.with_suffix("").parts).removesuffix(".__init__")
+              for file in importlib.metadata.files(name) or []
+              if file.suffix == ".py" and file.parts[0] == package
+          )
+          in_source = sorted(
+              ".".join(file.with_suffix("").parts).removesuffix(".__init__") for file in pathlib.Path(package).rglob("*.py")
+          )
+          assert modules == in_source, f"Modules missing from the wheel: {sorted(set(in_source) - set(modules))}"
+          for submodule in modules:
+              importlib.import_module(submodule)
+          print(f"{name} {installed} imports from {path.parent}: {', '.join(modules)}")
+          EOF
+      - name: Check the metadata renders on PyPI
+        run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
           retention-days: 7
 
   release-preview:
@@ -92,7 +186,7 @@ jobs:
             message="$TAG is new, but releases are off (repository variable PYPI_RELEASES is not 'true'), so merging publishes nothing."
             echo "::notice title=Releases off::$message"
           else
-            message="Merging publishes $NAME $VERSION to PyPI and tags $TAG, once tests pass on main."
+            message="Merging publishes $NAME $VERSION to PyPI and tags $TAG, once CI passes on main."
             echo "::notice title=Release $TAG::$message"
           fi
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
